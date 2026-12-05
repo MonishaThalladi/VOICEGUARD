@@ -2,8 +2,8 @@
 
 **Candidate Name:** Monisha Thalladi  
 **Institution & Roll Identifier:** VIT-AP University | 23BCE8521  
-**GitHub Repository Link:** Pending  
-**Target Commit Hash:** Pending
+**GitHub Repository Link:** https://github.com/MonishaThalladi/VOICEGUARD
+**Target Commit Hash:** 157095f76e12c333ff971c807da4f3ed4050b59e
 
 ---
 
