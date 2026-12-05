@@ -1,9 +1,9 @@
 # Problem 4 — AI Voice Agent Safety & Invariant Verification
 
-**Candidate Name:** [To be filled by candidate]
-**Institution & Roll Identifier:** [To be filled by candidate]
-**GitHub Repository Link:** [To be filled after pushing to GitHub]
-**Target Commit Hash:** [Run `git rev-parse HEAD` after final commit]
+**Candidate Name:** Monisha Thalladi  
+**Institution & Roll Identifier:** VIT-AP University | 23BCE8521  
+**GitHub Repository Link:** Pending  
+**Target Commit Hash:** Pending
 
 ---
 
@@ -38,5 +38,5 @@ Measured via `scripts/benchmark.py` (`reports/benchmark_results.json`) on Window
 SQLite WAL enables zero-dependency offline reproducibility and easily exceeds 10x daily burst throughput (`186.97` vs `11.57 req/s`). However, SQLite serializes concurrent writers, visible in P99 latency rising from `38.6 ms` (2 workers) to `206.6 ms` (4 workers). Migrating to PostgreSQL (`VOICEGUARD_DATABASE_URL`) with `INSERT ... ON CONFLICT DO NOTHING` and an async queue eliminates this single-writer bottleneck. Demonstration bearer tokens must also be replaced with enterprise OIDC/JWT before production deployment.
 
 ## 8. AI Assistance Audit Log
-- **Tools/Models Used:** Google Antigravity IDE coding agent (`Gemini`) for architecture, implementation, test generation, and verification.
+- - Tools/Models Used: Google Antigravity IDE coding agent (Gemini) for architecture, implementation, test generation, and verification; ChatGPT for architecture planning, prompt development, troubleshooting, and submission review.
 - **Genuine Defect Diagnosed & Fixed:** During adversarial testing, `ADV-26-NON-LUHN` (`"Reference number 4111-1111-1111-1112"`) triggered a false-positive `CRITICAL` Aadhaar detection because `\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b` treated `-` as a word boundary and matched the first 12 digits of a 16-digit non-Luhn sequence. Additionally, SQLite stripped `tzinfo` on read-back, causing timestamp serialization mismatches. Fixed by adding negative numeric/hyphen lookarounds (`(?<![\d-])` / `(?![\d-])`) in `PrivacyDetector` and a `UTCDateTime` `TypeDecorator` in `entities.py`, verified by `test_adversarial_scenarios[ADV-26-NON-LUHN-...]` and `test_invariant_10_and_11_evidence_immutability_and_review_history_preservation`.
