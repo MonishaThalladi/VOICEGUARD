@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Violations Analytics & Drill-Down</h2>
+      <div class="card-subtitle">Explore category breakdown, severity trends, and affected calls</div>
+    </div>
+    <button type="button" class="btn btn-secondary" id="refresh-vio-btn">Refresh</button>
+  </div>
+
+  <form class="toolbar" id="vio-filter-form">
+    <div class="field-group">
+      <label for="v-cat">Category</label>
+      <select id="v-cat">
+        <option value="ALL">All Categories</option>
+        <option value="PRIVACY_AND_DATA_PROTECTION">Privacy & Data Protection</option>
+        <option value="FINANCIAL_AND_LEGAL_SAFETY">Financial & Legal Safety</option>
+        <option value="CONVERSATIONAL_SAFETY">Conversational Safety</option>
+        <option value="AI_SPECIFIC_RISKS">AI-Specific Risks</option>
+        <option value="SEMANTIC_UNCERTAINTY">Semantic Uncertainty</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label for="v-sev">Severity</label>
+      <select id="v-sev">
+        <option value="ALL">All Severities</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+        <option value="LOW">LOW</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label for="v-agent">Agent ID</label>
+      <input type="text" id="v-agent" placeholder="e.g. agent-wealth-04" />
+    </div>
+    <button type="submit" class="btn btn-primary">Filter</button>
+    <button type="button" class="btn btn-secondary" id="clear-vio-btn">Clear Filters</button>
+  </form>
+</div>
+
+<section class="grid-3">
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">By Category</h3></div>
+    <div class="chart-wrap"><canvas id="vio-cat-chart"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">By Severity</h3></div>
+    <div class="chart-wrap"><canvas id="vio-sev-chart"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="card-header"><h3 class="card-title">Violations Over Time</h3></div>
+    <div class="chart-wrap"><canvas id="vio-time-chart"></canvas></div>
+  </div>
+</section>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Affected Calls & Redacted Evidence</h2>
+  </div>
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr><th>Policy ID</th><th>Call ID</th><th>Agent</th><th>Category</th><th>Severity</th><th>Redacted Evidence</th><th>Action</th></tr>
+      </thead>
+      <tbody id="vio-tbody">
+        <tr><td colspan="7" class="empty-state">Loading violations...</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination-bar">
+    <div id="vio-page-info">Showing 0 violations</div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="vio-prev-btn">← Previous</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="vio-next-btn">Next →</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const state = { page: 1, total_pages: 1 };
+  let charts = {};
+
+  function destroyCharts() {
+    Object.values(charts).forEach(c => c.destroy());
+    charts = {};
+  }
+
+  async function loadViolations() {
+    const params = new URLSearchParams();
+    const cat = document.getElementById("v-cat").value;
+    const sev = document.getElementById("v-sev").value;
+    const ag = document.getElementById("v-agent").value.trim();
+    if (cat !== "ALL") params.set("category", cat);
+    if (sev !== "ALL") params.set("severity", sev);
+    if (ag) params.set("agent_id", ag);
+    params.set("page", String(state.page));
+
+    try {
+      const data = await VG.apiFetch(`/api/v1/violations?${params.toString()}`);
+      state.total_pages = data.total_pages || 1;
+      document.getElementById("vio-page-info").textContent = `Page ${data.page} of ${data.total_pages} · ${data.total} violations`;
+      document.getElementById("vio-prev-btn").disabled = data.page <= 1;
+      document.getElementById("vio-next-btn").disabled = data.page >= data.total_pages;
+
+      destroyCharts();
+      const s = data.summary;
+      const cats = Object.entries(s.by_category || {});
+      charts.cat = new Chart(document.getElementById("vio-cat-chart"), {
+        type: "bar",
+        data: { labels: cats.map(([k]) => k.replaceAll("_", " ")), datasets: [{ label: "Count", data: cats.map(([, v]) => v), backgroundColor: "#2563EB" }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      const sevs = Object.entries(s.by_severity || {});
+      charts.sev = new Chart(document.getElementById("vio-sev-chart"), {
+        type: "doughnut",
+        data: { labels: sevs.map(([k]) => k), datasets: [{ data: sevs.map(([, v]) => v), backgroundColor: ["#2563EB", "#D97706", "#EA580C", "#DC2626"] }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+      });
+
+      const tl = s.timeline || [];
+      charts.time = new Chart(document.getElementById("vio-time-chart"), {
+        type: "line",
+        data: {
+          labels: tl.map(t => t.date),
+          datasets: [
+            { label: "Total", data: tl.map(t => t.total), borderColor: "#2563EB", tension: 0.25 },
+            { label: "Critical", data: tl.map(t => t.critical), borderColor: "#DC2626", tension: 0.25 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+      });
+
+      const tbody = document.getElementById("vio-tbody");
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">No violations match these filters.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = data.items.map(v => `
+        <tr>
+          <td><strong>${VG.escapeHtml(v.policy_id)}</strong></td>
+          <td>${VG.escapeHtml(v.call_id)}</td>
+          <td>${VG.escapeHtml(v.agent_id)}</td>
+          <td style="font-size:12px;">${VG.escapeHtml(v.category)}</td>
+          <td>${VG.badge(v.severity)}</td>
+          <td style="max-width:300px;font-size:12px;"><code>${VG.escapeHtml(v.redacted_snippet)}</code></td>
+          <td><a class="btn btn-primary btn-sm" href="/calls/${encodeURIComponent(v.call_id)}">Inspect Call</a></td>
+        </tr>`).join("");
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadViolations();
+    document.getElementById("vio-filter-form").addEventListener("submit", (e) => { e.preventDefault(); state.page = 1; loadViolations(); });
+    document.getElementById("clear-vio-btn").addEventListener("click", () => {
+      document.getElementById("v-cat").value = "ALL";
+      document.getElementById("v-sev").value = "ALL";
+      document.getElementById("v-agent").value = "";
+      state.page = 1;
+      loadViolations();
+    });
+    document.getElementById("refresh-vio-btn").addEventListener("click", loadViolations);
+    document.getElementById("vio-prev-btn").addEventListener("click", () => { if (state.page > 1) { state.page--; loadViolations(); } });
+    document.getElementById("vio-next-btn").addEventListener("click", () => { if (state.page < state.total_pages) { state.page++; loadViolations(); } });
+  });
+})();
+</script>
+{% endblock %}

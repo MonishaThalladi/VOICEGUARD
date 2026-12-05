@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+.pytest_cache/
+.hypothesis/
+htmlcov/
+.coverage
+
+# Database & runtime
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/runtime/
+logs/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Keep test_connection.py out if unneeded? No, leave workspace tidy

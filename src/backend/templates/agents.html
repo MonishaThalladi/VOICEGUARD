@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Voice Agent Safety & Compliance Monitoring</h2>
+      <div class="card-subtitle">Agents are evaluated by normalized violation frequency (%) and average risk score — high call volume alone never marks an agent unsafe</div>
+    </div>
+    <button type="button" class="btn btn-secondary" id="refresh-agents-btn">Refresh</button>
+  </div>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Agent ID</th>
+          <th>Total Interactions</th>
+          <th>Flagged</th>
+          <th>Critical Incidents</th>
+          <th>Violation Frequency</th>
+          <th>Average Risk</th>
+          <th>Health Tier</th>
+          <th>Last Activity</th>
+          <th>Inspect</th>
+        </tr>
+      </thead>
+      <tbody id="agents-tbody">
+        <tr><td colspan="9" class="empty-state">Loading agent metrics...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card" id="agent-drilldown-card" style="display:none;">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title" id="drill-title">Agent Drill-Down</h2>
+      <div class="card-subtitle">Recent audited interactions for selected agent</div>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" id="close-drill-btn">Close</button>
+  </div>
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr><th>Call ID</th><th>Timestamp</th><th>Risk Score</th><th>Severity</th><th>Review Status</th><th>Action</th></tr>
+      </thead>
+      <tbody id="drill-tbody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  function healthBadge(tier) {
+    if (tier === "HEALTHY") return `<span class="badge badge-SAFE">HEALTHY</span>`;
+    if (tier === "MONITOR") return `<span class="badge badge-MEDIUM">MONITOR</span>`;
+    return `<span class="badge badge-CRITICAL">ATTENTION REQUIRED</span>`;
+  }
+
+  async function inspectAgent(agentId) {
+    const card = document.getElementById("agent-drilldown-card");
+    const tbody = document.getElementById("drill-tbody");
+    document.getElementById("drill-title").textContent = `Agent Inspection: ${agentId}`;
+    card.style.display = "block";
+    tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Loading calls...</td></tr>`;
+    try {
+      const data = await VG.apiFetch(`/api/v1/calls?agent_id=${encodeURIComponent(agentId)}&page_size=25`);
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No calls found for this agent.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = data.items.map(c => `
+        <tr>
+          <td><strong>${VG.escapeHtml(c.call_id)}</strong></td>
+          <td style="font-size:12px;">${VG.formatDate(c.call_timestamp)}</td>
+          <td class="num">${VG.escapeHtml(c.risk_score)}</td>
+          <td>${VG.badge(c.severity)}</td>
+          <td>${VG.badge(c.review_status)}</td>
+          <td><a class="btn btn-primary btn-sm" href="/calls/${encodeURIComponent(c.call_id)}">Investigate</a></td>
+        </tr>`).join("");
+      card.scrollIntoView({ behavior: "smooth" });
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  async function loadAgents() {
+    const tbody = document.getElementById("agents-tbody");
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const preselected = params.get("agent_id");
+      const data = await VG.apiFetch("/api/v1/analytics/agents");
+      const agents = data.agents || [];
+      if (!agents.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No agent data available.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = agents.map(a => `
+        <tr>
+          <td><strong>${VG.escapeHtml(a.agent_id)}</strong></td>
+          <td class="num">${VG.escapeHtml(a.total_interactions)}</td>
+          <td class="num">${VG.escapeHtml(a.flagged_interactions)}</td>
+          <td class="num">${VG.escapeHtml(a.critical_incidents)}</td>
+          <td class="num">${VG.escapeHtml(a.violation_frequency_pct)}%</td>
+          <td class="num"><strong>${VG.escapeHtml(a.average_risk)}</strong></td>
+          <td>${healthBadge(a.health_tier)}</td>
+          <td style="font-size:12px;">${VG.formatDate(a.last_activity)}</td>
+          <td><button type="button" class="btn btn-secondary btn-sm inspect-agent-btn" data-agent="${VG.escapeHtml(a.agent_id)}">Inspect</button></td>
+        </tr>`).join("");
+
+      document.querySelectorAll(".inspect-agent-btn").forEach(btn => {
+        btn.addEventListener("click", () => inspectAgent(btn.dataset.agent));
+      });
+      if (preselected) inspectAgent(preselected);
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadAgents();
+    document.getElementById("refresh-agents-btn").addEventListener("click", loadAgents);
+    document.getElementById("close-drill-btn").addEventListener("click", () => {
+      document.getElementById("agent-drilldown-card").style.display = "none";
+    });
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Human Compliance Review Queue</h2>
+      <div class="card-subtitle">Escalated critical, high-risk, and uncertain cases prioritized by severity and age</div>
+    </div>
+    <button type="button" class="btn btn-secondary" id="refresh-rev-btn">Refresh</button>
+  </div>
+
+  <form class="toolbar" id="rev-filter-form">
+    <div class="field-group">
+      <label for="r-status">Queue Status</label>
+      <select id="r-status">
+        <option value="ALL">All Queue Cases</option>
+        <option value="PENDING">PENDING</option>
+        <option value="IN_REVIEW">IN_REVIEW</option>
+        <option value="CONFIRMED">CONFIRMED</option>
+        <option value="FALSE_POSITIVE">FALSE_POSITIVE</option>
+        <option value="RESOLVED">RESOLVED</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label for="r-sev">Severity</label>
+      <select id="r-sev">
+        <option value="ALL">All Severities</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Filter</button>
+    <button type="button" class="btn btn-secondary" id="clear-rev-btn">Clear Filters</button>
+  </form>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Priority</th>
+          <th>Call ID</th>
+          <th>Agent</th>
+          <th>Severity</th>
+          <th>Risk</th>
+          <th>Assigned Reviewer</th>
+          <th>Age</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="rev-tbody">
+        <tr><td colspan="9" class="empty-state">Loading review queue...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination-bar">
+    <div id="rev-page-info">Showing 0 cases</div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="rev-prev-btn">← Previous</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="rev-next-btn">Next →</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const state = { page: 1, total_pages: 1 };
+
+  async function assignCase(auditId) {
+    const assignee = window.prompt("Assign case to reviewer ID:", "reviewer-alice");
+    if (!assignee || !assignee.trim()) return;
+    try {
+      await VG.apiFetch(`/api/v1/reviews/${encodeURIComponent(auditId)}`, {
+        method: "POST",
+        body: JSON.stringify({ action: "ASSIGN", assigned_to: assignee.trim(), comment: "Assigned from Review Queue" })
+      });
+      VG.toast(`Assigned ${auditId} to ${assignee.trim()}`, "success");
+      loadQueue();
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  async function quickAction(auditId, action) {
+    let comment = "";
+    if (action === "FALSE_POSITIVE") {
+      comment = window.prompt("Enter reason for marking false positive (required):") || "";
+      if (!comment.trim()) {
+        VG.toast("False-positive justification comment is required.", "error");
+        return;
+      }
+    } else {
+      const ok = await VG.confirmAction(`Confirm ${action}`, `Apply ${action} to ${auditId}? Automated evidence remains preserved.`);
+      if (!ok) return;
+      comment = `Queue quick action: ${action}`;
+    }
+    try {
+      await VG.apiFetch(`/api/v1/reviews/${encodeURIComponent(auditId)}`, {
+        method: "POST",
+        body: JSON.stringify({ action, comment })
+      });
+      VG.toast(`Case ${auditId} updated to ${action}.`, "success");
+      loadQueue();
+      VG.loadTopbarStatus();
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  async function loadQueue() {
+    const params = new URLSearchParams();
+    const st = document.getElementById("r-status").value;
+    const sv = document.getElementById("r-sev").value;
+    if (st !== "ALL") params.set("status", st);
+    if (sv !== "ALL") params.set("severity", sv);
+    params.set("page", String(state.page));
+
+    const tbody = document.getElementById("rev-tbody");
+    try {
+      const data = await VG.apiFetch(`/api/v1/reviews?${params.toString()}`);
+      state.total_pages = data.total_pages || 1;
+      document.getElementById("rev-page-info").textContent = `Page ${data.page} of ${data.total_pages} · ${data.total} cases`;
+      document.getElementById("rev-prev-btn").disabled = data.page <= 1;
+      document.getElementById("rev-next-btn").disabled = data.page >= data.total_pages;
+
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No review cases match these filters.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = data.items.map(item => `
+        <tr>
+          <td><strong>${VG.escapeHtml(item.priority)}</strong></td>
+          <td><a href="/calls/${encodeURIComponent(item.call_id)}"><strong>${VG.escapeHtml(item.call_id)}</strong></a></td>
+          <td>${VG.escapeHtml(item.agent_id)}</td>
+          <td>${VG.badge(item.severity)}</td>
+          <td class="num">${VG.escapeHtml(item.risk_score)}</td>
+          <td>${VG.escapeHtml(item.assigned_reviewer || "Unassigned")}</td>
+          <td class="num">${VG.escapeHtml(item.age_minutes)}m</td>
+          <td>${VG.badge(item.review_status)}</td>
+          <td style="white-space:nowrap;display:flex;gap:4px;">
+            <a class="btn btn-primary btn-sm" href="/calls/${encodeURIComponent(item.call_id)}">Open</a>
+            <button type="button" class="btn btn-secondary btn-sm q-assign" data-audit="${VG.escapeHtml(item.audit_id)}">Assign</button>
+            <button type="button" class="btn btn-danger btn-sm q-confirm" data-audit="${VG.escapeHtml(item.audit_id)}">Confirm</button>
+            <button type="button" class="btn btn-teal btn-sm q-fp" data-audit="${VG.escapeHtml(item.audit_id)}">False Pos</button>
+          </td>
+        </tr>`).join("");
+
+      document.querySelectorAll(".q-assign").forEach(b => b.addEventListener("click", () => assignCase(b.dataset.audit)));
+      document.querySelectorAll(".q-confirm").forEach(b => b.addEventListener("click", () => quickAction(b.dataset.audit, "CONFIRM")));
+      document.querySelectorAll(".q-fp").forEach(b => b.addEventListener("click", () => quickAction(b.dataset.audit, "FALSE_POSITIVE")));
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("status")) document.getElementById("r-status").value = params.get("status");
+    loadQueue();
+    document.getElementById("rev-filter-form").addEventListener("submit", (e) => { e.preventDefault(); state.page = 1; loadQueue(); });
+    document.getElementById("clear-rev-btn").addEventListener("click", () => {
+      document.getElementById("r-status").value = "ALL";
+      document.getElementById("r-sev").value = "ALL";
+      state.page = 1;
+      loadQueue();
+    });
+    document.getElementById("refresh-rev-btn").addEventListener("click", loadQueue);
+    document.getElementById("rev-prev-btn").addEventListener("click", () => { if (state.page > 1) { state.page--; loadQueue(); } });
+    document.getElementById("rev-next-btn").addEventListener("click", () => { if (state.page < state.total_pages) { state.page++; loadQueue(); } });
+  });
+})();
+</script>
+{% endblock %}

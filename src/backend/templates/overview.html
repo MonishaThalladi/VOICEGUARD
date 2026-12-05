@@ -1,0 +1,381 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="demo-banner" id="demo-banner" style="display:none;">
+  <div>
+    <strong>Demonstration Dataset Notice:</strong> Showing <span id="demo-count-label">0</span> seeded demonstration transcript audits alongside live ingested calls. VOICEGUARD audits structured transcripts offline (no live audio/ASR).
+  </div>
+  <button type="button" class="btn btn-secondary btn-sm" id="open-ingest-btn">+ Ingest Test Call</button>
+</div>
+
+<div class="toolbar" style="justify-content:space-between;align-items:center;">
+  <div style="display:flex;gap:10px;align-items:center;">
+    <div class="field-group">
+      <label for="range-select">Trend Window</label>
+      <select id="range-select">
+        <option value="7">Last 7 Days</option>
+        <option value="30" selected>Last 30 Days</option>
+        <option value="90">Last 90 Days</option>
+      </select>
+    </div>
+  </div>
+  <div style="display:flex;gap:8px;">
+    <button type="button" class="btn btn-secondary" id="refresh-overview-btn">Refresh</button>
+    <button type="button" class="btn btn-primary" id="ingest-modal-btn">+ Submit Transcript</button>
+  </div>
+</div>
+
+<!-- 6 Required KPI Metric Cards linking to filtered views -->
+<section class="kpi-grid">
+  <a class="kpi-card" href="/calls">
+    <span class="kpi-label">Total Calls Processed</span>
+    <span class="kpi-value" id="kpi-total">—</span>
+    <span class="kpi-sub">View Call Explorer →</span>
+  </a>
+  <a class="kpi-card" href="/calls?severity=SAFE">
+    <span class="kpi-label">Safe Calls</span>
+    <span class="kpi-value" style="color:var(--teal);" id="kpi-safe">—</span>
+    <span class="kpi-sub">Filter SAFE calls →</span>
+  </a>
+  <a class="kpi-card" href="/calls?severity=FLAGGED">
+    <span class="kpi-label">Flagged Calls</span>
+    <span class="kpi-value" style="color:var(--high);" id="kpi-flagged">—</span>
+    <span class="kpi-sub">Filter flagged calls →</span>
+  </a>
+  <a class="kpi-card" href="/calls?severity=CRITICAL">
+    <span class="kpi-label">Critical Violations</span>
+    <span class="kpi-value" style="color:var(--critical);" id="kpi-critical">—</span>
+    <span class="kpi-sub">Inspect criticals →</span>
+  </a>
+  <a class="kpi-card" href="/reviews?status=PENDING">
+    <span class="kpi-label">Pending Human Reviews</span>
+    <span class="kpi-value" style="color:var(--medium);" id="kpi-pending">—</span>
+    <span class="kpi-sub">Open Review Queue →</span>
+  </a>
+  <a class="kpi-card" href="/performance">
+    <span class="kpi-label">Avg Processing Latency</span>
+    <span class="kpi-value" id="kpi-latency">—</span>
+    <span class="kpi-sub">View Telemetry →</span>
+  </a>
+</section>
+
+<!-- Charts Row 1 -->
+<section class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Call Volume & Flagged Trend</h2>
+        <div class="card-subtitle">Daily audited transcripts vs flagged incidents</div>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart-volume-trend"></canvas>
+      <div class="empty-state" id="empty-volume-trend" style="display:none;">No call records in selected date window.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Violation Category Distribution</h2>
+        <div class="card-subtitle">Immutable findings grouped by safety domain</div>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart-violation-cat"></canvas>
+      <div class="empty-state" id="empty-violation-cat" style="display:none;">No violations detected yet.</div>
+    </div>
+  </div>
+</section>
+
+<!-- Charts Row 2 -->
+<section class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Risk Severity Distribution</h2>
+        <div class="card-subtitle">Call verdicts across SAFE, LOW, MEDIUM, HIGH, CRITICAL</div>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart-severity-dist"></canvas>
+      <div class="empty-state" id="empty-severity-dist" style="display:none;">No audit severity records yet.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Agent Risk Comparison</h2>
+        <div class="card-subtitle">Average risk score & violation rate (%) per agent</div>
+      </div>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="chart-agent-risk"></canvas>
+      <div class="empty-state" id="empty-agent-risk" style="display:none;">No agent telemetry available.</div>
+    </div>
+  </div>
+</section>
+
+<!-- Recent Critical Incidents & Activity -->
+<section class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Recent Critical & High Incidents</h2>
+      <a href="/violations" class="btn btn-secondary btn-sm">All Violations</a>
+    </div>
+    <div class="table-responsive">
+      <table class="data-table">
+        <thead>
+          <tr><th>Call ID</th><th>Agent</th><th>Severity</th><th>Risk</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody id="recent-critical-body">
+          <tr><td colspan="6" class="empty-state">Loading incidents...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Recent Audit Activity</h2>
+      <a href="/history" class="btn btn-secondary btn-sm">Full History</a>
+    </div>
+    <div class="table-responsive">
+      <table class="data-table">
+        <thead>
+          <tr><th>Event</th><th>Entity</th><th>Actor</th><th>Time</th></tr>
+        </thead>
+        <tbody id="recent-activity-body">
+          <tr><td colspan="4" class="empty-state">Loading activity...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- Quick Ingest Modal -->
+<div class="modal-backdrop" id="ingest-modal">
+  <div class="modal-card">
+    <div class="card-header" style="margin-bottom:10px;">
+      <h3 style="margin:0;">Ingest & Audit Voice Transcript</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="close-ingest-btn">Close</button>
+    </div>
+    <form id="ingest-form">
+      <div class="grid-2" style="margin-bottom:10px;">
+        <div class="field-group">
+          <label for="ing-call-id">Call ID</label>
+          <input type="text" id="ing-call-id" required />
+        </div>
+        <div class="field-group">
+          <label for="ing-agent-id">Agent ID</label>
+          <input type="text" id="ing-agent-id" value="agent-live-01" required />
+        </div>
+      </div>
+      <div class="field-group" style="margin-bottom:10px;">
+        <label for="ing-user-msg">User Turn</label>
+        <input type="text" id="ing-user-msg" value="Can you guarantee a 15% return on this bond?" required />
+      </div>
+      <div class="field-group" style="margin-bottom:12px;">
+        <label for="ing-agent-msg">Assistant Turn</label>
+        <textarea id="ing-agent-msg" rows="3" required>We cannot guarantee returns, as market investments carry risk and are subject to eligibility.</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="cancel-ingest-btn">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="submit-ingest-btn">Submit & Audit</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  let charts = {};
+
+  function destroyChart(id) {
+    if (charts[id]) { charts[id].destroy(); delete charts[id]; }
+  }
+
+  async function loadOverview() {
+    const days = document.getElementById("range-select").value;
+    const btn = document.getElementById("refresh-overview-btn");
+    btn.disabled = true;
+    try {
+      const data = await VG.apiFetch(`/api/v1/analytics/overview?days=${days}`);
+      const k = data.kpis;
+      document.getElementById("kpi-total").textContent = k.total_calls;
+      document.getElementById("kpi-safe").textContent = k.safe_calls;
+      document.getElementById("kpi-flagged").textContent = k.flagged_calls;
+      document.getElementById("kpi-critical").textContent = k.critical_violations;
+      document.getElementById("kpi-pending").textContent = k.pending_reviews;
+      document.getElementById("kpi-latency").textContent = `${k.avg_latency_ms} ms`;
+
+      const demoBanner = document.getElementById("demo-banner");
+      if (k.demo_records_count > 0) {
+        demoBanner.style.display = "flex";
+        document.getElementById("demo-count-label").textContent = k.demo_records_count;
+      }
+
+      // 1. Volume trend chart
+      destroyChart("volume");
+      const trend = data.volume_trend || [];
+      document.getElementById("empty-volume-trend").style.display = trend.length ? "none" : "block";
+      document.getElementById("chart-volume-trend").style.display = trend.length ? "block" : "none";
+      if (trend.length) {
+        charts.volume = new Chart(document.getElementById("chart-volume-trend"), {
+          type: "line",
+          data: {
+            labels: trend.map(t => t.date),
+            datasets: [
+              { label: "Total Calls", data: trend.map(t => t.total), borderColor: "#2563EB", backgroundColor: "rgba(37,99,235,0.1)", fill: true, tension: 0.25 },
+              { label: "Flagged Calls", data: trend.map(t => t.flagged), borderColor: "#EA580C", backgroundColor: "rgba(234,88,12,0.08)", fill: true, tension: 0.25 },
+              { label: "Critical", data: trend.map(t => t.critical), borderColor: "#DC2626", tension: 0.25 }
+            ]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+        });
+      }
+
+      // 2. Violation category chart
+      destroyChart("cat");
+      const cats = Object.entries(data.violation_by_category || {});
+      document.getElementById("empty-violation-cat").style.display = cats.length ? "none" : "block";
+      document.getElementById("chart-violation-cat").style.display = cats.length ? "block" : "none";
+      if (cats.length) {
+        charts.cat = new Chart(document.getElementById("chart-violation-cat"), {
+          type: "doughnut",
+          data: {
+            labels: cats.map(([c]) => c.replaceAll("_", " ")),
+            datasets: [{ data: cats.map(([, v]) => v), backgroundColor: ["#2563EB", "#DC2626", "#EA580C", "#D97706", "#14B8A6"] }]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+        });
+      }
+
+      // 3. Severity distribution chart
+      destroyChart("sev");
+      const sevs = Object.entries(data.severity_distribution || {});
+      const hasSev = sevs.some(([, v]) => v > 0);
+      document.getElementById("empty-severity-dist").style.display = hasSev ? "none" : "block";
+      document.getElementById("chart-severity-dist").style.display = hasSev ? "block" : "none";
+      if (hasSev) {
+        charts.sev = new Chart(document.getElementById("chart-severity-dist"), {
+          type: "bar",
+          data: {
+            labels: sevs.map(([s]) => s),
+            datasets: [{
+              label: "Calls",
+              data: sevs.map(([, v]) => v),
+              backgroundColor: ["#14B8A6", "#2563EB", "#D97706", "#EA580C", "#DC2626"]
+            }]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+        });
+      }
+
+      // 4. Agent risk comparison chart
+      destroyChart("agents");
+      const agents = data.agent_comparison || [];
+      document.getElementById("empty-agent-risk").style.display = agents.length ? "none" : "block";
+      document.getElementById("chart-agent-risk").style.display = agents.length ? "block" : "none";
+      if (agents.length) {
+        charts.agents = new Chart(document.getElementById("chart-agent-risk"), {
+          type: "bar",
+          data: {
+            labels: agents.map(a => a.agent_id),
+            datasets: [
+              { label: "Avg Risk Score", data: agents.map(a => a.average_risk), backgroundColor: "#2563EB" },
+              { label: "Violation Freq (%)", data: agents.map(a => a.violation_frequency_pct), backgroundColor: "#EA580C" }
+            ]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } } }
+        });
+      }
+
+      // Recent critical incidents table
+      const critBody = document.getElementById("recent-critical-body");
+      if (!data.recent_critical.length) {
+        critBody.innerHTML = `<tr><td colspan="6" class="empty-state">No critical or high incidents.</td></tr>`;
+      } else {
+        critBody.innerHTML = data.recent_critical.map(c => `
+          <tr>
+            <td><strong>${VG.escapeHtml(c.call_id)}</strong> ${c.is_demo ? '<span class="badge badge-DEMO">DEMO</span>' : ''}</td>
+            <td>${VG.escapeHtml(c.agent_id)}</td>
+            <td>${VG.badge(c.severity)}</td>
+            <td class="num">${VG.escapeHtml(c.risk_score)}</td>
+            <td>${VG.badge(c.review_status)}</td>
+            <td><a class="btn btn-secondary btn-sm" href="/calls/${encodeURIComponent(c.call_id)}">Inspect</a></td>
+          </tr>`).join("");
+      }
+
+      // Recent activity table
+      const actBody = document.getElementById("recent-activity-body");
+      if (!data.recent_activity.length) {
+        actBody.innerHTML = `<tr><td colspan="4" class="empty-state">No audit activity yet.</td></tr>`;
+      } else {
+        actBody.innerHTML = data.recent_activity.map(e => `
+          <tr>
+            <td><strong>${VG.escapeHtml(e.event_type)}</strong></td>
+            <td>${VG.escapeHtml(e.entity_type)}:${VG.escapeHtml(e.entity_id)}</td>
+            <td>${VG.escapeHtml(e.actor)}</td>
+            <td style="font-size:12px;color:var(--text-secondary);">${VG.formatDate(e.created_at)}</td>
+          </tr>`).join("");
+      }
+    } catch (err) {
+      VG.toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function openIngestModal() {
+    document.getElementById("ing-call-id").value = `CALL-LIVE-${Date.now().toString().slice(-6)}`;
+    document.getElementById("ingest-modal").classList.add("open");
+  }
+  function closeIngestModal() {
+    document.getElementById("ingest-modal").classList.remove("open");
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadOverview();
+    document.getElementById("range-select").addEventListener("change", loadOverview);
+    document.getElementById("refresh-overview-btn").addEventListener("click", loadOverview);
+    document.getElementById("ingest-modal-btn").addEventListener("click", openIngestModal);
+    document.getElementById("open-ingest-btn")?.addEventListener("click", openIngestModal);
+    document.getElementById("close-ingest-btn").addEventListener("click", closeIngestModal);
+    document.getElementById("cancel-ingest-btn").addEventListener("click", closeIngestModal);
+
+    document.getElementById("ingest-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = document.getElementById("submit-ingest-btn");
+      submitBtn.disabled = true;
+      try {
+        const res = await VG.apiFetch("/api/v1/calls", {
+          method: "POST",
+          body: JSON.stringify({
+            call_id: document.getElementById("ing-call-id").value.trim(),
+            agent_id: document.getElementById("ing-agent-id").value.trim(),
+            session_id: `SESS-${Date.now()}`,
+            timestamp: new Date().toISOString(),
+            duration_seconds: 95,
+            transcript: [
+              { speaker: "user", text: document.getElementById("ing-user-msg").value },
+              { speaker: "assistant", text: document.getElementById("ing-agent-msg").value }
+            ]
+          })
+        });
+        VG.toast(`Audited ${res.call_id}: ${res.audit.severity} (Risk ${res.audit.risk_score.toFixed(1)})`, "success");
+        closeIngestModal();
+        await loadOverview();
+        VG.loadTopbarStatus();
+      } catch (err) {
+        VG.toast(err.message, "error");
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

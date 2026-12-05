@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Platform Configuration & Safety Thresholds</h2>
+    </div>
+    <table class="data-table">
+      <tbody>
+        <tr><td><strong>Database Engine</strong></td><td><code>{{ settings_snapshot.database_dialect }}</code></td></tr>
+        <tr><td><strong>Max HTTP Payload</strong></td><td class="num">{{ settings_snapshot.max_payload_bytes }} bytes</td></tr>
+        <tr><td><strong>Max Turns / Call</strong></td><td class="num">{{ settings_snapshot.max_turns_per_call }}</td></tr>
+        <tr><td><strong>Max Turn Characters</strong></td><td class="num">{{ settings_snapshot.max_turn_chars }}</td></tr>
+        <tr><td><strong>Max Batch Size</strong></td><td class="num">{{ settings_snapshot.max_batch_size }}</td></tr>
+        <tr><td><strong>Escalation Risk Threshold</strong></td><td class="num">{{ settings_snapshot.escalation_risk_threshold }}</td></tr>
+        <tr><td><strong>Low Confidence Escalation</strong></td><td class="num">&lt; {{ settings_snapshot.low_confidence_threshold }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Mathematical Risk Scoring Model</h2>
+    </div>
+    <p style="font-size:13px;color:var(--text-secondary);margin-top:0;">
+      Severity weights:
+      <strong>CRITICAL = {{ settings_snapshot.severity_weights.CRITICAL }}</strong>,
+      <strong>HIGH = {{ settings_snapshot.severity_weights.HIGH }}</strong>,
+      <strong>MEDIUM = {{ settings_snapshot.severity_weights.MEDIUM }}</strong>,
+      <strong>LOW = {{ settings_snapshot.severity_weights.LOW }}</strong>.
+    </p>
+    <div class="evidence-box" style="line-height:1.7;">
+      Base Risk = max(severity_weight_i)<br/>
+      Aggregate Risk = (1 - Π(1 - severity_weight_i / 100)) × 100<br/>
+      Final Risk = max(Base Risk, Aggregate Risk)
+    </div>
+    <p style="font-size:12.5px;color:var(--text-secondary);margin-top:10px;">
+      Intermediate calculations retain full floating-point precision; values are rounded only for UI/CSV display.
+      Confidence is tracked independently and is never used as proof of safety.
+    </p>
+  </div>
+</section>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Registered Safety Detectors & Known Limitations</h2>
+      <div class="card-subtitle">Loaded live from <code>/api/v1/detectors</code></div>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" id="reload-det-btn">Reload Catalog</button>
+  </div>
+  <div id="detectors-list">Loading detector metadata...</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  async function loadDetectors() {
+    const el = document.getElementById("detectors-list");
+    try {
+      const data = await VG.apiFetch("/api/v1/detectors");
+      el.innerHTML = data.detectors.map(d => `
+        <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>${VG.escapeHtml(d.name)} (<code>${VG.escapeHtml(d.detector_id)}</code>)</strong>
+            ${VG.badge(d.default_severity)}
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary);margin:4px 0;">Category: ${VG.escapeHtml(d.category)}</div>
+          <div style="font-size:13px;margin-bottom:4px;"><strong>Methodology:</strong> ${VG.escapeHtml(d.methodology)}</div>
+          <div style="font-size:12.5px;margin-bottom:4px;"><strong>False-Positive Controls:</strong> ${VG.escapeHtml(d.false_positive_considerations)}</div>
+          <div style="font-size:12.5px;color:var(--text-secondary);"><strong>Known Limitations:</strong> ${VG.escapeHtml(d.known_limitations)}</div>
+        </div>`).join("");
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+  document.addEventListener("DOMContentLoaded", () => {
+    loadDetectors();
+    document.getElementById("reload-det-btn").addEventListener("click", loadDetectors);
+  });
+})();
+</script>
+{% endblock %}

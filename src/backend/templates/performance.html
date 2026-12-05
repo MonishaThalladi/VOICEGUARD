@@ -1,0 +1,199 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Live Runtime Telemetry (Current Instance)</h2>
+      <div class="card-subtitle">Measured directly from live runtime database & process metrics — kept strictly separate from historical benchmarks</div>
+    </div>
+    <button type="button" class="btn btn-secondary" id="refresh-perf-btn">Refresh Telemetry</button>
+  </div>
+
+  <div class="kpi-grid" style="margin-bottom:0;">
+    <div class="kpi-card">
+      <span class="kpi-label">Total Processed Records</span>
+      <span class="kpi-value" id="rt-total">—</span>
+      <span class="kpi-sub" id="rt-status">—</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Est. Seq Throughput</span>
+      <span class="kpi-value" id="rt-rps">—</span>
+      <span class="kpi-sub">100k/day avg ≈ 1.16 req/s</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">P50 Latency</span>
+      <span class="kpi-value" id="rt-p50">—</span>
+      <span class="kpi-sub">Median per-call audit</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">P95 Latency</span>
+      <span class="kpi-value" id="rt-p95">—</span>
+      <span class="kpi-sub">95th percentile</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">P99 Latency</span>
+      <span class="kpi-value" id="rt-p99">—</span>
+      <span class="kpi-sub">99th percentile</span>
+    </div>
+    <div class="kpi-card">
+      <span class="kpi-label">Database & RSS Memory</span>
+      <span class="kpi-value" id="rt-mem">—</span>
+      <span class="kpi-sub" id="rt-db">—</span>
+    </div>
+  </div>
+</div>
+
+<!-- Offline 100,000-Call Benchmark Report -->
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">100,000 Daily Calls Offline Benchmark Report</h2>
+      <div class="card-subtitle">Empirical workload measurements from <code>reports/benchmark_results.json</code></div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <select id="bench-size">
+        <option value="250">250 Records (Quick)</option>
+        <option value="500" selected>500 Records (Standard)</option>
+        <option value="1000">1000 Records (Heavy)</option>
+      </select>
+      <button type="button" class="btn btn-primary" id="run-bench-btn">Run Safe Interactive Benchmark</button>
+    </div>
+  </div>
+
+  <div id="offline-report-panel">
+    <div class="empty-state">Loading benchmark report...</div>
+  </div>
+</div>
+
+<!-- Historical Interactive Benchmark Runs -->
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Historical Interactive Benchmark Runs</h2>
+  </div>
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>Scenario</th>
+          <th>Records</th>
+          <th>Concurrency</th>
+          <th>Throughput (req/s)</th>
+          <th>P50 (ms)</th>
+          <th>P95 (ms)</th>
+          <th>P99 (ms)</th>
+          <th>Peak RSS (MB)</th>
+          <th>Executed At</th>
+        </tr>
+      </thead>
+      <tbody id="bench-history-tbody">
+        <tr><td colspan="10" class="empty-state">No interactive benchmarks executed yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  async function loadPerformance() {
+    try {
+      const data = await VG.apiFetch("/api/v1/analytics/performance");
+      const rt = data.live_runtime;
+      document.getElementById("rt-total").textContent = rt.total_processed_records;
+      document.getElementById("rt-status").textContent = `${rt.status} · Error Rate ${rt.error_rate_pct}%`;
+      document.getElementById("rt-rps").textContent = `${rt.estimated_sequential_throughput_rps} /s`;
+      document.getElementById("rt-p50").textContent = `${rt.p50_ms} ms`;
+      document.getElementById("rt-p95").textContent = `${rt.p95_ms} ms`;
+      document.getElementById("rt-p99").textContent = `${rt.p99_ms} ms`;
+      document.getElementById("rt-mem").textContent = `${rt.process_rss_memory_mb} MB`;
+      document.getElementById("rt-db").textContent = `${rt.database?.dialect} (${rt.database?.journal_mode || 'active'}) · FK ${rt.database?.foreign_keys ? 'ON' : 'OFF'}`;
+
+      const repPanel = document.getElementById("offline-report-panel");
+      const rep = data.offline_100k_report;
+      if (!rep) {
+        repPanel.innerHTML = `<div class="empty-state">No offline 100,000-record report generated yet. Run <code>make benchmark</code> or <code>scripts/benchmark.py</code>.</div>`;
+      } else {
+        const scenarios = rep.scenarios || [];
+        repPanel.innerHTML = `
+          <div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px;">
+            <strong>Hardware/Runtime:</strong> ${VG.escapeHtml(rep.environment?.os)} · ${VG.escapeHtml(rep.environment?.cpu)} (${VG.escapeHtml(rep.environment?.logical_cores)} cores) · Python ${VG.escapeHtml(rep.environment?.python)} · Generated ${VG.formatDate(rep.generated_at)}
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr><th>Scenario</th><th>Records</th><th>Concurrency</th><th>Success / Fail</th><th>Duration (s)</th><th>Throughput</th><th>P50 / P95 / P99 (ms)</th><th>Peak RSS (MB)</th></tr>
+              </thead>
+              <tbody>
+                ${scenarios.map(s => `
+                  <tr>
+                    <td><strong>${VG.escapeHtml(s.scenario)}</strong><div style="font-size:11px;color:var(--text-secondary);">${VG.escapeHtml(s.measurement_scope || '')}</div></td>
+                    <td class="num">${VG.escapeHtml(s.total_records)}</td>
+                    <td class="num">${VG.escapeHtml(s.concurrency)}</td>
+                    <td class="num">${VG.escapeHtml(s.successful_records)} / ${VG.escapeHtml(s.failed_records)}</td>
+                    <td class="num">${VG.escapeHtml(s.duration_seconds)}</td>
+                    <td class="num"><strong>${VG.escapeHtml(s.throughput_rps)} rec/s</strong></td>
+                    <td class="num">${VG.escapeHtml(s.p50_ms)} / ${VG.escapeHtml(s.p95_ms)} / ${VG.escapeHtml(s.p99_ms)}</td>
+                    <td class="num">${VG.escapeHtml(s.peak_memory_mb)}</td>
+                  </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>`;
+      }
+
+      const histBody = document.getElementById("bench-history-tbody");
+      const runs = data.historical_benchmarks || [];
+      if (!runs.length) {
+        histBody.innerHTML = `<tr><td colspan="10" class="empty-state">No interactive benchmarks recorded yet. Click "Run Safe Interactive Benchmark" above.</td></tr>`;
+      } else {
+        histBody.innerHTML = runs.map(b => `
+          <tr>
+            <td><code>${VG.escapeHtml(b.run_id)}</code></td>
+            <td>${VG.escapeHtml(b.scenario_name)}</td>
+            <td class="num">${VG.escapeHtml(b.total_records)} (${VG.escapeHtml(b.successful_records)} ok)</td>
+            <td class="num">${VG.escapeHtml(b.concurrency)}</td>
+            <td class="num"><strong>${VG.escapeHtml(b.throughput_rps)}</strong></td>
+            <td class="num">${VG.escapeHtml(b.p50_ms)}</td>
+            <td class="num">${VG.escapeHtml(b.p95_ms)}</td>
+            <td class="num">${VG.escapeHtml(b.p99_ms)}</td>
+            <td class="num">${VG.escapeHtml(b.peak_memory_mb)}</td>
+            <td style="font-size:12px;">${VG.formatDate(b.created_at)}</td>
+          </tr>`).join("");
+      }
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadPerformance();
+    document.getElementById("refresh-perf-btn").addEventListener("click", loadPerformance);
+    document.getElementById("run-bench-btn").addEventListener("click", async () => {
+      const size = Number(document.getElementById("bench-size").value);
+      const ok = await VG.confirmAction(
+        "Execute Bounded Benchmark",
+        `Run ${size} synthetic transcripts through an isolated scratch SQLite WAL pipeline? (Requires Admin demo role)`
+      );
+      if (!ok) return;
+      const btn = document.getElementById("run-bench-btn");
+      btn.disabled = true;
+      btn.textContent = "Running Benchmark...";
+      try {
+        const res = await VG.apiFetch("/api/v1/analytics/performance/benchmark", {
+          method: "POST",
+          body: JSON.stringify({ num_records: size, concurrency: 4, scenario_name: `Interactive ${size}-Call Load Test` })
+        });
+        VG.toast(`Benchmark complete: ${res.throughput_rps} req/s (P95: ${res.p95_ms} ms)`, "success");
+        await loadPerformance();
+      } catch (err) {
+        VG.toast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Run Safe Interactive Benchmark";
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

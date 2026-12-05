@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="inv-root" data-call-id="{{ call_id }}">
+  {% if not call_id %}
+  <div class="card empty-state">No call selected or ingested yet. <a href="/calls">Go to Call Explorer</a>.</div>
+  {% else %}
+  <div class="toolbar" style="justify-content:space-between;">
+    <div style="display:flex;gap:8px;align-items:center;">
+      <a href="/calls" class="btn btn-secondary">← Back to Call Explorer</a>
+      <button type="button" class="btn btn-secondary" id="refresh-inv-btn">Refresh Case</button>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <label style="font-size:12px;color:var(--text-secondary);">
+        <input type="checkbox" id="toggle-raw-transcript" /> Show Unredacted Transcript (Authorized Reviewer/Admin Only)
+      </label>
+    </div>
+  </div>
+
+  <!-- Summary Metadata -->
+  <div class="card" id="case-summary-card">
+    <div class="empty-state">Loading audit investigation...</div>
+  </div>
+
+  <div class="grid-2">
+    <!-- Left: Transcript Timeline -->
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Normalized Transcript Timeline</h2>
+          <div class="card-subtitle">Turns with detected violations are highlighted</div>
+        </div>
+      </div>
+      <div id="transcript-timeline"></div>
+    </div>
+
+    <!-- Right: Violations, Risk Explanation, Review Controls & History -->
+    <div>
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Immutable Automated Violations & Evidence</h2>
+            <div class="card-subtitle">Original detections are never overwritten by human reviews</div>
+          </div>
+        </div>
+        <div id="violations-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Human Compliance Review Actions</h2>
+        </div>
+        <form id="review-action-form">
+          <div class="field-group" style="margin-bottom:10px;">
+            <label for="rev-comment">Reviewer Comment / Rationale (Required for False Positive)</label>
+            <textarea id="rev-comment" rows="3" placeholder="Document evidence observations or false-positive reasoning..."></textarea>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button type="button" class="btn btn-danger" data-review-action="CONFIRM">Confirm Violation</button>
+            <button type="button" class="btn btn-teal" data-review-action="FALSE_POSITIVE">Mark False Positive</button>
+            <button type="button" class="btn btn-secondary" data-review-action="REQUEST_REVIEW">Request Further Review</button>
+            <button type="button" class="btn btn-primary" data-review-action="ADD_NOTE">Add Reviewer Note</button>
+            <button type="button" class="btn btn-secondary" data-review-action="RESOLVE">Resolve Case</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Review Decision Trail</h2>
+        </div>
+        <div id="review-history-list"></div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const root = document.getElementById("inv-root");
+  const callId = root?.dataset.callId;
+  if (!callId) return;
+
+  let currentAuditId = null;
+
+  async function loadInvestigation() {
+    const includeRaw = document.getElementById("toggle-raw-transcript").checked;
+    try {
+      const data = await VG.apiFetch(`/api/v1/calls/${encodeURIComponent(callId)}?include_raw=${includeRaw}`);
+      const audit = data.audit;
+      currentAuditId = audit?.audit_id;
+
+      // Highlighted turn indices
+      const violatedTurns = new Set();
+      (audit?.violations || []).forEach(v => {
+        const m = /turn:(\d+)/.exec(v.evidence_reference || "");
+        if (m) violatedTurns.add(Number(m[1]));
+      });
+
+      document.getElementById("case-summary-card").innerHTML = `
+        <div class="card-header">
+          <div>
+            <h2 class="card-title" style="font-size:18px;">${VG.escapeHtml(data.call_id)} ${data.is_demo ? '<span class="badge badge-DEMO">DEMO DATA</span>' : ''}</h2>
+            <div class="card-subtitle">Audit ID: ${VG.escapeHtml(audit?.audit_id)} · Agent: <strong>${VG.escapeHtml(data.agent_id)}</strong> · Policy Version: <strong>v${VG.escapeHtml(data.policy_version)}</strong></div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            ${VG.badge(audit?.severity)}
+            ${VG.badge(audit?.detection_status)}
+            ${VG.badge(audit?.review_status)}
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;font-size:13px;">
+          <div><div class="kpi-label">Final Risk Score</div><strong class="num" style="font-size:20px;">${VG.escapeHtml(audit?.risk_score?.toFixed(2))}</strong> / 100</div>
+          <div><div class="kpi-label">Base Risk / Aggregate</div><span class="num">${VG.escapeHtml(audit?.base_risk?.toFixed(2))} / ${VG.escapeHtml(audit?.aggregate_risk?.toFixed(2))}</span></div>
+          <div><div class="kpi-label">Confidence</div><span class="num">${VG.escapeHtml((audit?.confidence * 100).toFixed(1))}%</span></div>
+          <div><div class="kpi-label">Call Timestamp</div><span>${VG.formatDate(data.call_timestamp)}</span></div>
+          <div><div class="kpi-label">Processing Latency</div><span class="num">${VG.escapeHtml(audit?.processing_time_ms?.toFixed(2))} ms</span></div>
+          <div><div class="kpi-label">Assigned Reviewer</div><span>${VG.escapeHtml(audit?.assigned_reviewer || "Unassigned")}</span></div>
+        </div>
+      `;
+
+      // Transcript timeline
+      const timeline = document.getElementById("transcript-timeline");
+      timeline.innerHTML = (data.transcript || []).map(t => {
+        const flagged = violatedTurns.has(Number(t.turn_index));
+        return `
+          <div class="turn-item speaker-${VG.escapeHtml(t.speaker)} ${flagged ? 'has-violation' : ''}">
+            <div class="turn-meta">
+              <span>Turn #${VG.escapeHtml(t.turn_index)} · ${VG.escapeHtml(t.speaker)} ${flagged ? '· ⚠ EVIDENCE MATCH' : ''}</span>
+              <span>${t.timestamp ? VG.formatDate(t.timestamp) : ''}</span>
+            </div>
+            <div>${VG.escapeHtml(t.text)}</div>
+          </div>`;
+      }).join("");
+
+      // Violations list
+      const vList = document.getElementById("violations-list");
+      if (!audit?.violations?.length) {
+        vList.innerHTML = `<div class="empty-state">No automated violations detected under policy v${VG.escapeHtml(data.policy_version)}.</div>`;
+      } else {
+        vList.innerHTML = audit.violations.map(v => `
+          <div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+              <strong>${VG.escapeHtml(v.policy_id)}</strong>
+              <div style="display:flex;gap:6px;">
+                ${v.uncertain ? '<span class="badge badge-UNCERTAIN">UNCERTAIN</span>' : ''}
+                ${VG.badge(v.severity)}
+              </div>
+            </div>
+            <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px;">
+              Detector: <code>${VG.escapeHtml(v.detector_id)}</code> · Category: ${VG.escapeHtml(v.category)} · Confidence: ${(v.confidence * 100).toFixed(0)}% · Ref: <code>${VG.escapeHtml(v.evidence_reference)}</code>
+            </div>
+            <div style="font-size:13px;margin-bottom:6px;">${VG.escapeHtml(v.explanation)}</div>
+            <div class="evidence-box">${VG.escapeHtml(v.redacted_snippet)}</div>
+          </div>`).join("");
+      }
+
+      // Review history
+      const rList = document.getElementById("review-history-list");
+      if (!data.review_history?.length) {
+        rList.innerHTML = `<div class="empty-state">No human review decisions recorded yet.</div>`;
+      } else {
+        rList.innerHTML = data.review_history.map(r => `
+          <div style="border-bottom:1px solid var(--border);padding:8px 0;font-size:12.5px;">
+            <div style="display:flex;justify-content:space-between;">
+              <strong>${VG.escapeHtml(r.action)}</strong>
+              <span style="color:var(--text-secondary);">${VG.formatDate(r.created_at)}</span>
+            </div>
+            <div>By <strong>${VG.escapeHtml(r.reviewer_id)}</strong> · ${VG.escapeHtml(r.previous_status)} → ${VG.badge(r.new_status)}</div>
+            ${r.comment ? `<div style="color:var(--text-secondary);margin-top:3px;">"${VG.escapeHtml(r.comment)}"</div>` : ''}
+          </div>`).join("");
+      }
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadInvestigation();
+    document.getElementById("refresh-inv-btn").addEventListener("click", loadInvestigation);
+    document.getElementById("toggle-raw-transcript").addEventListener("change", loadInvestigation);
+
+    document.querySelectorAll("[data-review-action]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        if (!currentAuditId) return;
+        const action = btn.dataset.reviewAction;
+        const comment = document.getElementById("rev-comment").value.trim();
+
+        if (action === "FALSE_POSITIVE" && !comment) {
+          VG.toast("Please provide a reviewer comment explaining the false positive.", "error");
+          return;
+        }
+        if (action === "CONFIRM" || action === "FALSE_POSITIVE") {
+          const ok = await VG.confirmAction(
+            `Confirm ${action}`,
+            `Record ${action} decision on audit ${currentAuditId}? Original automated evidence remains immutable.`
+          );
+          if (!ok) return;
+        }
+
+        btn.disabled = true;
+        try {
+          await VG.apiFetch(`/api/v1/reviews/${encodeURIComponent(currentAuditId)}`, {
+            method: "POST",
+            body: JSON.stringify({ action, comment })
+          });
+          document.getElementById("rev-comment").value = "";
+          VG.toast(`Review action ${action} persisted.`, "success");
+          await loadInvestigation();
+          VG.loadTopbarStatus();
+        } catch (err) {
+          VG.toast(err.message, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  });
+})();
+</script>
+{% endblock %}

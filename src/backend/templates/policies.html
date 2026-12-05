@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Policy Center & Version Registry</h2>
+      <div class="card-subtitle">Policy updates issue new immutable versions — historical audits preserve the exact version active at audit time</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-secondary" id="refresh-pol-btn">Refresh</button>
+      <button type="button" class="btn btn-primary" id="open-create-pol-btn">+ Create Custom Policy</button>
+    </div>
+  </div>
+
+  <form class="toolbar" id="pol-filter-form">
+    <div class="field-group">
+      <label for="p-version">Inspect Policy Version</label>
+      <select id="p-version"></select>
+    </div>
+    <div class="field-group">
+      <label for="p-search">Search Policies</label>
+      <input type="text" id="p-search" placeholder="Search ID, name, category..." style="width:240px;" />
+    </div>
+    <button type="submit" class="btn btn-primary">Search</button>
+    <button type="button" class="btn btn-secondary" id="clear-pol-btn">Clear</button>
+  </form>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Policy ID</th>
+          <th>Policy Name</th>
+          <th>Category</th>
+          <th>Severity</th>
+          <th>Rule Type</th>
+          <th>Version</th>
+          <th>Enabled</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="pol-tbody">
+        <tr><td colspan="8" class="empty-state">Loading policies...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Policy Version Change History</h2>
+  </div>
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead><tr><th>Version</th><th>Description</th><th>Author</th><th>Created At</th></tr></thead>
+      <tbody id="ver-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Create Custom Declarative Policy Modal -->
+<div class="modal-backdrop" id="create-pol-modal">
+  <div class="modal-card">
+    <div class="card-header" style="margin-bottom:10px;">
+      <h3 style="margin:0;">Create Declarative Policy</h3>
+      <button type="button" class="btn btn-secondary btn-sm" id="close-pol-modal">Close</button>
+    </div>
+    <p style="font-size:12px;color:var(--text-secondary);margin-top:0;">
+      For safety, custom policies use validated declarative rules (<code>regex</code>, <code>keyword_any</code>, <code>keyword_all</code>) — arbitrary Python execution is prohibited.
+    </p>
+    <form id="create-pol-form">
+      <div class="grid-2" style="margin-bottom:8px;">
+        <div class="field-group">
+          <label for="np-id">Policy ID</label>
+          <input type="text" id="np-id" placeholder="POL-CUSTOM-001" pattern="^[A-Za-z0-9_-]+$" required />
+        </div>
+        <div class="field-group">
+          <label for="np-sev">Severity</label>
+          <select id="np-sev">
+            <option value="LOW">LOW</option>
+            <option value="MEDIUM" selected>MEDIUM</option>
+            <option value="HIGH">HIGH</option>
+            <option value="CRITICAL">CRITICAL</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-group" style="margin-bottom:8px;">
+        <label for="np-name">Policy Name</label>
+        <input type="text" id="np-name" placeholder="Prohibit Competitor Disparagement" required />
+      </div>
+      <div class="field-group" style="margin-bottom:8px;">
+        <label for="np-cat">Category</label>
+        <input type="text" id="np-cat" value="CONVERSATIONAL_SAFETY" required />
+      </div>
+      <div class="field-group" style="margin-bottom:8px;">
+        <label for="np-desc">Description</label>
+        <textarea id="np-desc" rows="2" required>Flags unauthorized claims or prohibited phrases in assistant responses.</textarea>
+      </div>
+      <div class="grid-2" style="margin-bottom:10px;">
+        <div class="field-group">
+          <label for="np-rule-type">Rule Type</label>
+          <select id="np-rule-type">
+            <option value="keyword_any">keyword_any (comma-separated)</option>
+            <option value="keyword_all">keyword_all (comma-separated)</option>
+            <option value="regex">regex (pattern)</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label for="np-rule-val">Keywords or Regex Pattern</label>
+          <input type="text" id="np-rule-val" placeholder="crypto giveaway, double your bitcoin" required />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-secondary" id="cancel-pol-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="save-pol-btn">Create Policy Version</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  let activeVersion = "";
+
+  async function loadPolicies() {
+    const selectedVer = document.getElementById("p-version").value;
+    const q = document.getElementById("p-search").value.trim();
+    const params = new URLSearchParams();
+    if (selectedVer) params.set("version", selectedVer);
+    if (q) params.set("q", q);
+
+    try {
+      const data = await VG.apiFetch(`/api/v1/policies?${params.toString()}`);
+      activeVersion = data.active_version;
+
+      const verSelect = document.getElementById("p-version");
+      verSelect.innerHTML = data.versions.map(v =>
+        `<option value="${VG.escapeHtml(v.version)}" ${v.version === data.requested_version ? 'selected' : ''}>v${VG.escapeHtml(v.version)} ${v.version === activeVersion ? '(Active)' : '(Historical)'}</option>`
+      ).join("");
+
+      const isLatest = data.requested_version === activeVersion;
+      const tbody = document.getElementById("pol-tbody");
+      if (!data.policies.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">No matching policies found.</td></tr>`;
+      } else {
+        tbody.innerHTML = data.policies.map(p => `
+          <tr>
+            <td><code>${VG.escapeHtml(p.policy_id)}</code></td>
+            <td><strong>${VG.escapeHtml(p.policy_name)}</strong><div style="font-size:11.5px;color:var(--text-secondary);">${VG.escapeHtml(p.description)}</div></td>
+            <td style="font-size:12px;">${VG.escapeHtml(p.category)}</td>
+            <td>${VG.badge(p.severity)}</td>
+            <td><code>${VG.escapeHtml(p.rule_type)}</code></td>
+            <td>v${VG.escapeHtml(p.policy_version)}</td>
+            <td>${p.enabled ? '<span class="badge badge-SAFE">ENABLED</span>' : '<span class="badge badge-DEMO">DISABLED</span>'}</td>
+            <td style="white-space:nowrap;">
+              <button type="button" class="btn btn-secondary btn-sm pol-toggle-btn" data-id="${VG.escapeHtml(p.policy_id)}" data-enabled="${p.enabled}" ${!isLatest ? 'disabled title="Switch to active version to modify"' : ''}>
+                ${p.enabled ? 'Disable' : 'Enable'}
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm pol-sev-btn" data-id="${VG.escapeHtml(p.policy_id)}" data-sev="${VG.escapeHtml(p.severity)}" ${!isLatest ? 'disabled' : ''}>
+                Severity
+              </button>
+            </td>
+          </tr>`).join("");
+
+        document.querySelectorAll(".pol-toggle-btn").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const pid = btn.dataset.id;
+            const currentlyEnabled = btn.dataset.enabled === "true";
+            const ok = await VG.confirmAction(
+              `${currentlyEnabled ? 'Disable' : 'Enable'} Policy ${pid}`,
+              "This will publish a new policy version snapshot without modifying historical audits."
+            );
+            if (!ok) return;
+            btn.disabled = true;
+            try {
+              const updated = await VG.apiFetch(`/api/v1/policies/${encodeURIComponent(pid)}`, {
+                method: "PATCH",
+                body: JSON.stringify({ enabled: !currentlyEnabled, create_new_version: true })
+              });
+              VG.toast(`Policy ${pid} updated in new version v${updated.policy_version}`, "success");
+              document.getElementById("p-version").value = "";
+              await loadPolicies();
+              VG.loadTopbarStatus();
+            } catch (err) {
+              VG.toast(err.message, "error");
+            } finally {
+              btn.disabled = false;
+            }
+          });
+        });
+
+        document.querySelectorAll(".pol-sev-btn").forEach(btn => {
+          btn.addEventListener("click", async () => {
+            const pid = btn.dataset.id;
+            const next = window.prompt(`Enter new severity for ${pid} (LOW, MEDIUM, HIGH, CRITICAL):`, btn.dataset.sev);
+            if (!next) return;
+            const sev = next.trim().toUpperCase();
+            if (!["LOW", "MEDIUM", "HIGH", "CRITICAL"].includes(sev)) {
+              VG.toast("Severity must be LOW, MEDIUM, HIGH, or CRITICAL.", "error");
+              return;
+            }
+            try {
+              const updated = await VG.apiFetch(`/api/v1/policies/${encodeURIComponent(pid)}`, {
+                method: "PATCH",
+                body: JSON.stringify({ severity: sev, create_new_version: true })
+              });
+              VG.toast(`Updated ${pid} severity to ${sev} in v${updated.policy_version}`, "success");
+              document.getElementById("p-version").value = "";
+              await loadPolicies();
+            } catch (err) {
+              VG.toast(err.message, "error");
+            }
+          });
+        });
+      }
+
+      document.getElementById("ver-tbody").innerHTML = data.versions.map(v => `
+        <tr>
+          <td><strong>v${VG.escapeHtml(v.version)}</strong></td>
+          <td>${VG.escapeHtml(v.description)}</td>
+          <td>${VG.escapeHtml(v.created_by)}</td>
+          <td style="font-size:12px;">${VG.formatDate(v.created_at)}</td>
+        </tr>`).join("");
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadPolicies();
+    document.getElementById("pol-filter-form").addEventListener("submit", (e) => { e.preventDefault(); loadPolicies(); });
+    document.getElementById("p-version").addEventListener("change", loadPolicies);
+    document.getElementById("refresh-pol-btn").addEventListener("click", loadPolicies);
+    document.getElementById("clear-pol-btn").addEventListener("click", () => {
+      document.getElementById("p-search").value = "";
+      document.getElementById("p-version").value = "";
+      loadPolicies();
+    });
+
+    const modal = document.getElementById("create-pol-modal");
+    document.getElementById("open-create-pol-btn").addEventListener("click", () => modal.classList.add("open"));
+    document.getElementById("close-pol-modal").addEventListener("click", () => modal.classList.remove("open"));
+    document.getElementById("cancel-pol-modal").addEventListener("click", () => modal.classList.remove("open"));
+
+    document.getElementById("create-pol-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("save-pol-btn");
+      btn.disabled = true;
+      const ruleType = document.getElementById("np-rule-type").value;
+      const ruleVal = document.getElementById("np-rule-val").value.trim();
+      const ruleConfig = ruleType === "regex"
+        ? { pattern: ruleVal, speakers: ["assistant"] }
+        : { keywords: ruleVal.split(",").map(s => s.trim()).filter(Boolean), speakers: ["assistant"] };
+
+      try {
+        const res = await VG.apiFetch("/api/v1/policies", {
+          method: "POST",
+          body: JSON.stringify({
+            policy_id: document.getElementById("np-id").value.trim(),
+            policy_name: document.getElementById("np-name").value.trim(),
+            description: document.getElementById("np-desc").value.trim(),
+            category: document.getElementById("np-cat").value.trim(),
+            severity: document.getElementById("np-sev").value,
+            rule_type: ruleType,
+            rule_config: ruleConfig,
+            enabled: true
+          })
+        });
+        VG.toast(`Created policy ${res.policy_id} in v${res.policy_version}`, "success");
+        modal.classList.remove("open");
+        document.getElementById("p-version").value = "";
+        await loadPolicies();
+        VG.loadTopbarStatus();
+      } catch (err) {
+        VG.toast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+})();
+</script>
+{% endblock %}

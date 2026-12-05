@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Voice-Agent Transcript Call Explorer</h2>
+      <div class="card-subtitle">All search, filtering, sorting, pagination, and CSV export queries run against SQLite backend</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-secondary" id="refresh-calls-btn">Refresh</button>
+      <button type="button" class="btn btn-teal" id="export-csv-btn">Export CSV</button>
+    </div>
+  </div>
+
+  <form class="toolbar" id="calls-filter-form">
+    <div class="field-group">
+      <label for="f-q">Call ID / Agent ID</label>
+      <input type="text" id="f-q" placeholder="Search..." style="width:180px;" />
+    </div>
+    <div class="field-group">
+      <label for="f-severity">Severity</label>
+      <select id="f-severity">
+        <option value="ALL">All Severities</option>
+        <option value="FLAGGED">All Flagged</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+        <option value="LOW">LOW</option>
+        <option value="SAFE">SAFE</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label for="f-review">Review Status</label>
+      <select id="f-review">
+        <option value="ALL">All Statuses</option>
+        <option value="PENDING">PENDING</option>
+        <option value="IN_REVIEW">IN_REVIEW</option>
+        <option value="CONFIRMED">CONFIRMED</option>
+        <option value="FALSE_POSITIVE">FALSE_POSITIVE</option>
+        <option value="RESOLVED">RESOLVED</option>
+        <option value="NOT_REQUIRED">NOT_REQUIRED</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label for="f-from">Date From</label>
+      <input type="date" id="f-from" />
+    </div>
+    <div class="field-group">
+      <label for="f-to">Date To</label>
+      <input type="date" id="f-to" />
+    </div>
+    <div class="field-group">
+      <label for="f-page-size">Page Size</label>
+      <select id="f-page-size">
+        <option value="10">10</option>
+        <option value="20" selected>20</option>
+        <option value="50">50</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn-primary">Apply Filters</button>
+    <button type="button" class="btn btn-secondary" id="clear-filters-btn">Clear Filters</button>
+  </form>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th class="sortable" data-sort="call_id">Call ID</th>
+          <th class="sortable" data-sort="agent_id">Agent ID</th>
+          <th class="sortable" data-sort="call_timestamp">Timestamp</th>
+          <th class="sortable" data-sort="duration_seconds">Duration</th>
+          <th class="sortable" data-sort="risk_score">Risk Score</th>
+          <th class="sortable" data-sort="severity">Severity</th>
+          <th class="sortable" data-sort="detection_status">Detection Status</th>
+          <th class="sortable" data-sort="review_status">Review Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="calls-tbody">
+        <tr><td colspan="9" class="empty-state">Loading calls...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination-bar">
+    <div id="calls-page-info">Showing 0 records</div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="prev-page-btn">← Previous</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="next-page-btn">Next →</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const state = { page: 1, sort_by: "call_timestamp", sort_dir: "desc", total_pages: 1 };
+
+  function readQueryParams() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("q")) document.getElementById("f-q").value = params.get("q");
+    if (params.get("severity")) document.getElementById("f-severity").value = params.get("severity");
+    if (params.get("review_status")) document.getElementById("f-review").value = params.get("review_status");
+    if (params.get("agent_id")) document.getElementById("f-q").value = params.get("agent_id");
+  }
+
+  function buildFilterParams(includePage = true) {
+    const params = new URLSearchParams();
+    const q = document.getElementById("f-q").value.trim();
+    const sev = document.getElementById("f-severity").value;
+    const rev = document.getElementById("f-review").value;
+    const df = document.getElementById("f-from").value;
+    const dt = document.getElementById("f-to").value;
+    const ps = document.getElementById("f-page-size").value;
+
+    if (q) params.set("q", q);
+    if (sev && sev !== "ALL") params.set("severity", sev);
+    if (rev && rev !== "ALL") params.set("review_status", rev);
+    if (df) params.set("date_from", df);
+    if (dt) params.set("date_to", dt);
+    params.set("sort_by", state.sort_by);
+    params.set("sort_dir", state.sort_dir);
+    if (includePage) {
+      params.set("page", String(state.page));
+      params.set("page_size", ps);
+    }
+    return params;
+  }
+
+  async function loadCalls() {
+    const tbody = document.getElementById("calls-tbody");
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">Loading records...</td></tr>`;
+    try {
+      const data = await VG.apiFetch(`/api/v1/calls?${buildFilterParams(true).toString()}`);
+      state.total_pages = data.total_pages || 1;
+      document.getElementById("calls-page-info").textContent =
+        `Page ${data.page} of ${data.total_pages} · ${data.total} total matching records`;
+      document.getElementById("prev-page-btn").disabled = data.page <= 1;
+      document.getElementById("next-page-btn").disabled = data.page >= data.total_pages;
+
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="9" class="empty-state">No calls match your active filters. <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('clear-filters-btn').click()">Reset Filters</button></td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.items.map(item => `
+        <tr>
+          <td><strong>${VG.escapeHtml(item.call_id)}</strong> ${item.is_demo ? '<span class="badge badge-DEMO">DEMO</span>' : ''}</td>
+          <td><a href="/agents?agent_id=${encodeURIComponent(item.agent_id)}">${VG.escapeHtml(item.agent_id)}</a></td>
+          <td style="font-size:12px;">${VG.formatDate(item.call_timestamp)}</td>
+          <td class="num">${item.duration_seconds != null ? `${item.duration_seconds}s` : '—'}</td>
+          <td class="num"><strong>${VG.escapeHtml(item.risk_score)}</strong></td>
+          <td>${VG.badge(item.severity)}</td>
+          <td>${VG.badge(item.detection_status)}</td>
+          <td>${VG.badge(item.review_status)}</td>
+          <td><a class="btn btn-primary btn-sm" href="/calls/${encodeURIComponent(item.call_id)}">View</a></td>
+        </tr>`).join("");
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="9" class="empty-state">Error: ${VG.escapeHtml(err.message)}</td></tr>`;
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    readQueryParams();
+    loadCalls();
+
+    document.getElementById("calls-filter-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      state.page = 1;
+      loadCalls();
+    });
+
+    document.getElementById("clear-filters-btn").addEventListener("click", () => {
+      document.getElementById("f-q").value = "";
+      document.getElementById("f-severity").value = "ALL";
+      document.getElementById("f-review").value = "ALL";
+      document.getElementById("f-from").value = "";
+      document.getElementById("f-to").value = "";
+      state.page = 1;
+      loadCalls();
+    });
+
+    document.getElementById("refresh-calls-btn").addEventListener("click", loadCalls);
+    document.getElementById("f-page-size").addEventListener("change", () => { state.page = 1; loadCalls(); });
+    document.getElementById("prev-page-btn").addEventListener("click", () => { if (state.page > 1) { state.page--; loadCalls(); } });
+    document.getElementById("next-page-btn").addEventListener("click", () => { if (state.page < state.total_pages) { state.page++; loadCalls(); } });
+
+    document.querySelectorAll("th.sortable").forEach(th => {
+      th.addEventListener("click", () => {
+        const col = th.dataset.sort;
+        if (state.sort_by === col) {
+          state.sort_dir = state.sort_dir === "desc" ? "asc" : "desc";
+        } else {
+          state.sort_by = col;
+          state.sort_dir = "desc";
+        }
+        state.page = 1;
+        loadCalls();
+      });
+    });
+
+    document.getElementById("export-csv-btn").addEventListener("click", () => {
+      const url = `/api/v1/calls/export?${buildFilterParams(false).toString()}`;
+      window.location.href = url;
+      VG.toast("CSV export started.", "success");
+    });
+  });
+})();
+</script>
+{% endblock %}

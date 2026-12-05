@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Immutable Chronological Audit History</h2>
+      <div class="card-subtitle">Append-only system log of ingestion, detection, policy evaluation, review actions, and configuration changes (read-only)</div>
+    </div>
+    <button type="button" class="btn btn-secondary" id="refresh-hist-btn">Refresh</button>
+  </div>
+
+  <form class="toolbar" id="hist-filter-form">
+    <div class="field-group">
+      <label for="h-type">Event Type</label>
+      <select id="h-type">
+        <option value="ALL">All Event Types</option>
+        <option value="INGESTION">INGESTION</option>
+        <option value="DETECTION">DETECTION</option>
+        <option value="POLICY_EVAL">POLICY_EVAL</option>
+        <option value="REVIEW_ACTION">REVIEW_ACTION</option>
+        <option value="STATUS_TRANSITION">STATUS_TRANSITION</option>
+        <option value="CONFIG_CHANGE">CONFIG_CHANGE</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label for="h-q">Search Entity / Actor / Details</label>
+      <input type="text" id="h-q" placeholder="Call ID, Audit ID, Actor..." style="width:240px;" />
+    </div>
+    <button type="submit" class="btn btn-primary">Search</button>
+    <button type="button" class="btn btn-secondary" id="clear-hist-btn">Clear Filters</button>
+  </form>
+
+  <div class="table-responsive">
+    <table class="data-table">
+      <thead>
+        <tr><th>Event #</th><th>Event Type</th><th>Entity</th><th>Actor</th><th>Details</th><th>Timestamp</th></tr>
+      </thead>
+      <tbody id="hist-tbody">
+        <tr><td colspan="6" class="empty-state">Loading audit history...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pagination-bar">
+    <div id="hist-page-info">Showing 0 events</div>
+    <div style="display:flex;gap:8px;">
+      <button type="button" class="btn btn-secondary btn-sm" id="hist-prev-btn">← Previous</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="hist-next-btn">Next →</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const state = { page: 1, total_pages: 1 };
+
+  async function loadHistory() {
+    const params = new URLSearchParams();
+    const et = document.getElementById("h-type").value;
+    const q = document.getElementById("h-q").value.trim();
+    if (et !== "ALL") params.set("event_type", et);
+    if (q) params.set("q", q);
+    params.set("page", String(state.page));
+
+    const tbody = document.getElementById("hist-tbody");
+    try {
+      const data = await VG.apiFetch(`/api/v1/history?${params.toString()}`);
+      state.total_pages = data.total_pages || 1;
+      document.getElementById("hist-page-info").textContent = `Page ${data.page} of ${data.total_pages} · ${data.total} immutable events`;
+      document.getElementById("hist-prev-btn").disabled = data.page <= 1;
+      document.getElementById("hist-next-btn").disabled = data.page >= data.total_pages;
+
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-state">No audit history events match your query.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = data.items.map(e => `
+        <tr>
+          <td class="num">#${VG.escapeHtml(e.event_id)}</td>
+          <td><strong>${VG.escapeHtml(e.event_type)}</strong></td>
+          <td><code>${VG.escapeHtml(e.entity_type)}:${VG.escapeHtml(e.entity_id)}</code></td>
+          <td>${VG.escapeHtml(e.actor)}</td>
+          <td style="font-size:12px;max-width:360px;"><code>${VG.escapeHtml(JSON.stringify(e.details))}</code></td>
+          <td style="font-size:12px;">${VG.formatDate(e.created_at)}</td>
+        </tr>`).join("");
+    } catch (err) {
+      VG.toast(err.message, "error");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    loadHistory();
+    document.getElementById("hist-filter-form").addEventListener("submit", (e) => { e.preventDefault(); state.page = 1; loadHistory(); });
+    document.getElementById("clear-hist-btn").addEventListener("click", () => {
+      document.getElementById("h-type").value = "ALL";
+      document.getElementById("h-q").value = "";
+      state.page = 1;
+      loadHistory();
+    });
+    document.getElementById("refresh-hist-btn").addEventListener("click", loadHistory);
+    document.getElementById("hist-prev-btn").addEventListener("click", () => { if (state.page > 1) { state.page--; loadHistory(); } });
+    document.getElementById("hist-next-btn").addEventListener("click", () => { if (state.page < state.total_pages) { state.page++; loadHistory(); } });
+  });
+})();
+</script>
+{% endblock %}

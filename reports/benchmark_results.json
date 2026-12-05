@@ -1,0 +1,100 @@
+{
+  "generated_at": "2026-12-05T07:29:54.961304+00:00",
+  "daily_volume_math": {
+    "daily_calls": 100000,
+    "seconds_per_day": 86400,
+    "average_calls_per_second": 1.1574,
+    "5x_peak_calls_per_second": 5.787,
+    "10x_peak_calls_per_second": 11.5741
+  },
+  "environment": {
+    "os": "Windows 11 (10.0.26200)",
+    "cpu": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+    "logical_cores": 12,
+    "python": "3.12.10",
+    "total_ram_gb": 15.68,
+    "sqlite_mode": "WAL + synchronous=NORMAL + foreign_keys=ON"
+  },
+  "scenarios": [
+    {
+      "scenario": "1x Average Baseline (Sequential)",
+      "measurement_scope": "Per-record isolated transaction (ingest_call)",
+      "target_rps": 1.16,
+      "total_records": 300,
+      "successful_records": 300,
+      "failed_records": 0,
+      "concurrency": 1,
+      "duration_seconds": 2.761,
+      "throughput_rps": 108.67,
+      "p50_ms": 8.836,
+      "p95_ms": 12.421,
+      "p99_ms": 15.257,
+      "db_time_ms": 2759.13,
+      "peak_memory_mb": 79.56
+    },
+    {
+      "scenario": "5x Peak Workload (2 Workers)",
+      "measurement_scope": "Per-record isolated transaction (ingest_call)",
+      "target_rps": 5.8,
+      "total_records": 500,
+      "successful_records": 500,
+      "failed_records": 0,
+      "concurrency": 2,
+      "duration_seconds": 2.619,
+      "throughput_rps": 190.89,
+      "p50_ms": 7.436,
+      "p95_ms": 31.987,
+      "p99_ms": 38.575,
+      "db_time_ms": 5221.65,
+      "peak_memory_mb": 75.83
+    },
+    {
+      "scenario": "10x Peak Workload (4 Workers)",
+      "measurement_scope": "Per-record isolated transaction (ingest_call)",
+      "target_rps": 11.6,
+      "total_records": 1000,
+      "successful_records": 1000,
+      "failed_records": 0,
+      "concurrency": 4,
+      "duration_seconds": 5.348,
+      "throughput_rps": 186.97,
+      "p50_ms": 7.162,
+      "p95_ms": 66.882,
+      "p99_ms": 206.583,
+      "db_time_ms": 21200.07,
+      "peak_memory_mb": 78.38
+    },
+    {
+      "scenario": "Batch Ingestion (250 calls/batch)",
+      "measurement_scope": "Per-batch HTTP/service isolation (per-item save commits); latency is per batch",
+      "target_rps": 11.6,
+      "total_records": 1000,
+      "successful_records": 1000,
+      "failed_records": 0,
+      "concurrency": 1,
+      "duration_seconds": 10.777,
+      "throughput_rps": 92.79,
+      "p50_ms": 2704.528,
+      "p95_ms": 2909.708,
+      "p99_ms": 2938.317,
+      "db_time_ms": 10764.9,
+      "peak_memory_mb": 78.41
+    },
+    {
+      "scenario": "Full 100,000-Call Streaming Chunked Workload (chunk=1000)",
+      "measurement_scope": "End-to-end streaming chunks (per-record normalization/detection/risk latency + chunked SQLite WAL commits)",
+      "target_rps": 1.16,
+      "total_records": 100000,
+      "successful_records": 100000,
+      "failed_records": 0,
+      "concurrency": 1,
+      "duration_seconds": 58.608,
+      "throughput_rps": 1706.25,
+      "p50_ms": 0.155,
+      "p95_ms": 0.242,
+      "p99_ms": 0.416,
+      "db_time_ms": 30493.69,
+      "peak_memory_mb": 99.17
+    }
+  ]
+}
