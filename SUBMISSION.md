@@ -3,7 +3,7 @@
 **Candidate Name:** Monisha Thalladi  
 **Institution & Roll Identifier:** VIT-AP University | 23BCE8521  
 **GitHub Repository Link:** https://github.com/MonishaThalladi/VOICEGUARD
-**Target Commit Hash:** 157095f76e12c333ff971c807da4f3ed4050b59e
+**Target Commit Hash:**Refer to the latest commit on the main branch of the GitHub repository.
 
 ---
 
@@ -14,7 +14,7 @@ Autonomous voice agents handling 100,000 daily financial interactions (~1.16 cal
 Consider a wealth-advisory voice agent promising *"guaranteed 14% returns with zero risk"* or echoing an unmasked SSN (`DEMO-CALL-009`, `DEMO-CALL-013`). VOICEGUARD ingests the transcript via `POST /api/v1/calls`, validates schema and SHA-256 idempotency, normalizes Unicode/speaker roles, evaluates 5 independent detectors against the active `policy_version`, calculates an unrounded risk score (`100.0 CRITICAL`), persists immutable redacted evidence in SQLite WAL, and escalates the case to the Human Review Queue where compliance officers confirm or mark false positives without altering automated findings.
 
 ## 3. User Interface Design
-Built with Jinja2, HTML5, CSS3, Vanilla JS, and locally vendored Chart.js (`chart.umd.min.js`) for 100% offline reliability using the specified enterprise compliance palette (`#0B1220` sidebar, `#F5F7FB` canvas, `#2563EB` primary, `#14B8A6` teal, `#DC2626` critical). All 10 screens—Overview, Call Explorer (backend filtering, sorting, pagination, CSV export), Audit Investigation, Violations, Agent Monitoring (normalized by violation frequency rather than raw call volume), Review Queue, Policy Center, Performance, Audit History, and Settings—operate strictly against live backend APIs with zero dead buttons.
+Built with Jinja2, HTML5, CSS3, Vanilla JS, and locally vendored Chart.js (`chart.umd.min.js`) for 100% offline reliability using the specified enterprise compliance palette (`#0B1220` sidebar, `#F5F7FB` canvas, `#2563EB` primary, `#14B8A6` teal, `#DC2626` critical). All 10 screens—Overview, Call Explorer (backend filtering, sorting, pagination, CSV export), Audit Investigation, Violations, Agent Monitoring (normalized by violation frequency rather than raw call volume), Review Queue, Policy Center, Performance, Audit History, and Settings—operate strictly against live backend APIs with core navigation, investigation, review, audit, and policy workflows manually tested.
 
 ## 4. System Architecture & Technical Approach
 A modular monolith in Python 3.12.10 + FastAPI + Pydantic v2 + SQLAlchemy 2.0:
@@ -32,11 +32,11 @@ Measured via `scripts/benchmark.py` (`reports/benchmark_results.json`) on Window
 - **5x Peak (2 workers, 500 records):** `190.89 rec/s`, P50 `7.44 ms`, P95 `31.99 ms`, P99 `38.58 ms`.
 - **10x Peak (4 workers, 1,000 records):** `186.97 rec/s`, P50 `7.16 ms`, P95 `66.88 ms`, P99 `206.58 ms`.
 - **Batch Ingestion (250/batch, 1,000 records):** `92.79 rec/s`, batch P95 `2909.71 ms`.
-- **Full 100,000-Call Streaming Workload (chunk=1000):** `100,000` succeeded, `0` failed in `58.61 s` (`1,706.25 rec/s`), per-record detection P95 `0.242 ms`, peak RSS `99.17 MB`.
+- **100,000-Record Chunked Streaming Workload (chunk=1000):** `100,000` succeeded, `0` failed in `58.61 s` (`1,706.25 rec/s`), per-record detection P95 `0.242 ms`, peak RSS `99.17 MB`.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 SQLite WAL enables zero-dependency offline reproducibility and easily exceeds 10x daily burst throughput (`186.97` vs `11.57 req/s`). However, SQLite serializes concurrent writers, visible in P99 latency rising from `38.6 ms` (2 workers) to `206.6 ms` (4 workers). Migrating to PostgreSQL (`VOICEGUARD_DATABASE_URL`) with `INSERT ... ON CONFLICT DO NOTHING` and an async queue eliminates this single-writer bottleneck. Demonstration bearer tokens must also be replaced with enterprise OIDC/JWT before production deployment.
 
 ## 8. AI Assistance Audit Log
-- - Tools/Models Used: Google Antigravity IDE coding agent (Gemini) for architecture, implementation, test generation, and verification; ChatGPT for architecture planning, prompt development, troubleshooting, and submission review.
+- **Tools/Models Used:** Google Antigravity IDE coding agent (Gemini) for architecture, implementation, test generation, and verification; ChatGPT for architecture planning, prompt development, troubleshooting, and submission review.
 - **Genuine Defect Diagnosed & Fixed:** During adversarial testing, `ADV-26-NON-LUHN` (`"Reference number 4111-1111-1111-1112"`) triggered a false-positive `CRITICAL` Aadhaar detection because `\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b` treated `-` as a word boundary and matched the first 12 digits of a 16-digit non-Luhn sequence. Additionally, SQLite stripped `tzinfo` on read-back, causing timestamp serialization mismatches. Fixed by adding negative numeric/hyphen lookarounds (`(?<![\d-])` / `(?![\d-])`) in `PrivacyDetector` and a `UTCDateTime` `TypeDecorator` in `entities.py`, verified by `test_adversarial_scenarios[ADV-26-NON-LUHN-...]` and `test_invariant_10_and_11_evidence_immutability_and_review_history_preservation`.
