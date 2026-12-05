@@ -1,6 +1,14 @@
 # VOICEGUARD — AI Voice Agent Safety & Invariant Verification
 
 > **Trust Every Interaction. Verify Every Decision.**
+# VOICEGUARD
+### AI Voice Agent Safety & Invariant Verification
+
+🌐 **Live Demo:** https://voiceguard-bi7g.onrender.com
+
+📂 **GitHub Repository:** https://github.com/MonishaThalladi/VOICEGUARD
+
+📖 **API Documentation:** https://voiceguard-bi7g.onrender.com/docs
 
 VOICEGUARD is a production-oriented AI voice-agent safety auditing and compliance intelligence platform built for high-volume fintech operations (100,000+ daily calls). It validates structured voice-agent transcripts against configurable compliance policies, enforces strict mathematical risk scoring and evidence immutability invariants, routes uncertain or critical cases to human reviewers, and provides real-time operational analytics.
 
